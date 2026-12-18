@@ -81,6 +81,46 @@ def bericht(c):
     return f"🎬 **{titel}**\nGeclipt door **{c['creator_name']}**\n{c['url']}"
 
 
+def live_melding(st, bid, cid, tok):
+    """Post een melding als het kanaal live is en die stream nog niet gemeld werd."""
+    hook = os.environ.get("DISCORD_WEBHOOK_LIVE")
+    if not hook:
+        print("Live-melding staat uit (geen DISCORD_WEBHOOK_LIVE)")
+        return False
+    streams = helix("streams", {"user_id": bid}, cid, tok)["data"]
+    if not streams:
+        print("Niet live")
+        return False
+    s = streams[0]
+    if st.get("live_id") == s["id"]:
+        print("Live, al gemeld")
+        return False
+    # Korte onderbreking (stream valt weg en start opnieuw): niet opnieuw melden.
+    vorige = st.get("live_gemeld", "")
+    if vorige and vorige > iso(nu() - dt.timedelta(minutes=30)):
+        print("Nieuwe stream-ID, maar net nog gemeld: overgeslagen")
+        st["live_id"] = s["id"]
+        return True
+    ping = os.environ.get("LIVE_PING", "").strip()
+    tekst = f"🔴 **{s['user_name']} is live!**\n{s['title']}"
+    if s.get("game_name"):
+        tekst += f"\n🎮 {s['game_name']}"
+    tekst += f"\nhttps://twitch.tv/{s['user_login']}"
+    if ping:
+        tekst = ping + " " + tekst
+    toegestaan = {"parse": []}
+    if "@everyone" in ping or "@here" in ping:
+        toegestaan["parse"].append("everyone")
+    rollen = [r for r in ping.replace("<@&", " ").replace(">", " ").split() if r.isdigit()]
+    if rollen:
+        toegestaan["roles"] = rollen
+    vraag(hook, data={"content": tekst, "allowed_mentions": toegestaan}, methode="POST")
+    print(f"Live gemeld: {s['title']}")
+    st["live_id"] = s["id"]
+    st["live_gemeld"] = iso(nu())
+    return True
+
+
 def main():
     try:
         cid = os.environ["TWITCH_CLIENT_ID"]
@@ -98,6 +138,13 @@ def main():
     st = lees_status()
     eerste_keer = st is None
     st = st or {"gepost": {}, "bijgewerkt": iso(nu())}
+
+    live_gewijzigd = False
+    if os.environ.get("TEST") != "true":
+        try:
+            live_gewijzigd = live_melding(st, bid, cid, tok)
+        except Exception as e:  # een fout hier mag de clips niet tegenhouden
+            print(f"Live-melding mislukt: {e}")
 
     clips = clips_ophalen(bid, cid, tok)
     clips.sort(key=lambda c: c["created_at"])
@@ -129,7 +176,7 @@ def main():
 
     grens = iso(nu() - dt.timedelta(days=BEWAAR_DAGEN))
     st["gepost"] = {k: v for k, v in st["gepost"].items() if v >= grens}
-    if eerste_keer or nieuw or st["bijgewerkt"] < iso(nu() - dt.timedelta(days=KEEPALIVE_DAGEN)):
+    if eerste_keer or nieuw or live_gewijzigd or st["bijgewerkt"] < iso(nu() - dt.timedelta(days=KEEPALIVE_DAGEN)):
         st["bijgewerkt"] = iso(nu())
     schrijf_status(st)
 
