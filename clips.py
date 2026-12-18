@@ -103,6 +103,16 @@ def main():
     clips.sort(key=lambda c: c["created_at"])
     nieuw = [c for c in clips if c["id"] not in st["gepost"] and c["creator_id"] != bid]
 
+    if os.environ.get("TEST") == "true":
+        # Testrun: post de nieuwste clip van een kijker, ook als die al gepost is.
+        kijkers = [c for c in clips if c["creator_id"] != bid]
+        if not kijkers:
+            sys.exit("Test: geen clips van kijkers in de laatste dagen")
+        c = kijkers[-1]
+        vraag(hook, data={"content": bericht(c), "allowed_mentions": {"parse": []}}, methode="POST")
+        print(f"Test gepost: {c['title']} ({c['creator_name']})")
+        return
+
     if eerste_keer:
         # Eerste run: bestaande clips alleen onthouden, niet allemaal ineens posten.
         print(f"Eerste run: {len(nieuw)} bestaande clips onthouden zonder te posten")
